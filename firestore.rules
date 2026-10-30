@@ -1,0 +1,107 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Default deny all access
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Lightweight connection health check
+    match /test/{docId} {
+      allow read: if true;
+    }
+
+    // Helper functions
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // User Profile Validation
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'email']) &&
+             data.keys().hasOnly(['uid', 'email', 'displayName', 'createdAt']) &&
+             data.uid is string && data.uid == request.auth.uid &&
+             data.email is string && data.email.size() <= 256 &&
+             (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 128)) &&
+             (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 64));
+    }
+
+    // Word Item Validation
+    function isValidWord(data) {
+      return data.keys().hasAll(['id', 'arabic', 'kurdish', 'book', 'type', 'dateTime', 'userId']) &&
+             data.keys().hasOnly(['id', 'arabic', 'kurdish', 'book', 'type', 'dateTime', 'userId', 'notes', 'isFavorite', 'dateAdded']) &&
+             data.id is int &&
+             data.arabic is string && data.arabic.size() > 0 && data.arabic.size() <= 300 &&
+             data.kurdish is string && data.kurdish.size() > 0 && data.kurdish.size() <= 400 &&
+             data.book is string && data.book.size() <= 150 &&
+             data.type is string && data.type.size() <= 100 &&
+             data.dateTime is string && data.dateTime.size() <= 64 &&
+             data.userId is string && data.userId == request.auth.uid &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+             (!('isFavorite' in data) || data.isFavorite is bool) &&
+             (!('dateAdded' in data) || (data.dateAdded is string && data.dateAdded.size() <= 64));
+    }
+
+    // User Preferences / Books Validation
+    function isValidSettings(data) {
+      return data.keys().hasAll(['userId', 'books']) &&
+             data.keys().hasOnly(['userId', 'books', 'updatedAt']) &&
+             data.userId is string && data.userId == request.auth.uid &&
+             data.books is list && data.books.size() <= 100 &&
+             (data.books.size() == 0 || data.books[0] is string) &&
+             (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
+    }
+
+    // User root collection
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isOwner(userId) && isValidId(userId) && isValidUser(incoming());
+      allow update: if isOwner(userId) && isValidId(userId) && isValidUser(incoming()) && incoming().uid == existing().uid;
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // Subcollection: Words
+      match /words/{wordId} {
+        allow get: if isOwner(userId) && isValidId(wordId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(wordId) && isValidWord(incoming());
+        allow update: if isOwner(userId) && isValidId(wordId) && isValidWord(incoming()) && incoming().userId == existing().userId;
+        allow delete: if isOwner(userId) && isValidId(wordId);
+      }
+
+      // Subcollection: Settings / Preferences
+      match /settings/{settingId} {
+        allow get: if isOwner(userId) && isValidId(settingId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(settingId) && isValidSettings(incoming());
+        allow update: if isOwner(userId) && isValidId(settingId) && isValidSettings(incoming()) && incoming().userId == existing().userId;
+        allow delete: if isOwner(userId) && isValidId(settingId);
+      }
+    }
+  }
+}

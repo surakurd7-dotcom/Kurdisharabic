@@ -1,0 +1,6 @@
+{
+  "name": "نظام المفردات العربية الكردية الأفقي",
+  "description": "تطبيق إدارة وتعلم مفردات اللغة العربية مع الترجمة الكردية بتصميم أفقي متقدم وجداول بيانات ذكية",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
