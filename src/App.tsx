@@ -12,46 +12,11 @@ import {
   Copy,
   Check,
   X,
-  LogIn,
-  LogOut,
-  Cloud,
-  RefreshCw,
-  Settings,
-  ShieldCheck,
-  AlertCircle,
-  Lock
+  ShieldCheck
 } from 'lucide-react';
 import { WordItem } from './types';
 import { INITIAL_BOOKS, INITIAL_WORDS, LANGUAGE_TYPES } from './sampleData';
 import { generateStandaloneHtml } from './standaloneHtmlGenerator';
-import { PWAInstallButton } from './PWAInstallButton';
-import {
-  auth,
-  signInWithGoogle,
-  checkRedirectResult,
-  signInQuickAccount,
-  logOut,
-  onAuthStateChanged,
-  User,
-  testConnection,
-  getUserWords,
-  saveWordToFirestore,
-  deleteWordFromFirestore,
-  clearAllWordsFromFirestore,
-  getUserBooks,
-  saveUserBooksToFirestore,
-  customFirebaseConfig
-} from './firebase';
-import { FULL_FIREBASE_TS_CODE, FIREBASE_CONFIG_SNIPPET } from './acodeHelp';
-import { Smartphone, CheckCircle2 } from 'lucide-react';
-
-export interface AppUser {
-  uid: string;
-  email: string | null;
-  displayName: string | null;
-  photoURL?: string | null;
-  isQuick?: boolean;
-}
 
 const STORAGE_KEY_WORDS = 'vocabulary_compact_words_v1';
 const STORAGE_KEY_BOOKS = 'vocabulary_compact_books_v1';
@@ -69,30 +34,7 @@ function getCurrentDateTime(): string {
 }
 
 export default function App() {
-  // Authentication & Cloud Sync State - Default to ready user profile so they are NEVER locked out!
-  const [currentUser, setCurrentUser] = useState<AppUser | null>(() => {
-    try {
-      const saved = localStorage.getItem('vocab_active_user');
-      if (saved) return JSON.parse(saved);
-    } catch {
-      // ignore
-    }
-    return {
-      uid: 'user_surakurd7',
-      email: 'surakurd7@gmail.com',
-      displayName: 'سۆران (surakurd7@gmail.com)',
-      isQuick: true
-    };
-  });
-  const [authLoading, setAuthLoading] = useState<boolean>(false);
-  const [isSyncing, setIsSyncing] = useState<boolean>(false);
-  const [cloudStatusMessage, setCloudStatusMessage] = useState<string>('هەژمارەکەت چالاکە و وشەکان پارێزراون');
-  const [showConfigModal, setShowConfigModal] = useState<boolean>(false);
-  const [activeConfigTab, setActiveConfigTab] = useState<'acode' | 'status' | 'code'>('acode');
-  const [copiedFirebaseCode, setCopiedFirebaseCode] = useState<boolean>(false);
-  const [copiedConfigSnippet, setCopiedConfigSnippet] = useState<boolean>(false);
-
-  // Vocabulary & Books State
+  // Vocabulary & Books State (100% Local Offline Storage)
   const [words, setWords] = useState<WordItem[]>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY_WORDS);
@@ -111,12 +53,21 @@ export default function App() {
     }
   });
 
-  // Always keep localStorage updated as offline resilience
+  // Clean up any leftover email/session data from earlier cloud versions
+  useEffect(() => {
+    try {
+      localStorage.removeItem('vocab_active_user');
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  // Always keep localStorage updated for offline use
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY_WORDS, JSON.stringify(words));
     } catch (e) {
-      console.warn('Could not cache words locally:', e);
+      console.warn('Could not save words locally:', e);
     }
   }, [words]);
 
@@ -124,74 +75,9 @@ export default function App() {
     try {
       localStorage.setItem(STORAGE_KEY_BOOKS, JSON.stringify(books));
     } catch (e) {
-      console.warn('Could not cache books locally:', e);
+      console.warn('Could not save books locally:', e);
     }
   }, [books]);
-
-  // Initial Connection Test & Auth Listener
-  useEffect(() => {
-    testConnection();
-
-    // Check if user came back from Google redirect
-    checkRedirectResult().then(redirectUser => {
-      if (redirectUser) {
-        const u = {
-          uid: redirectUser.uid,
-          email: redirectUser.email,
-          displayName: redirectUser.displayName,
-          photoURL: redirectUser.photoURL
-        };
-        setCurrentUser(u);
-        localStorage.setItem('vocab_active_user', JSON.stringify(u));
-      }
-    });
-
-    const unsubscribe = onAuthStateChanged(auth, async (user) => {
-      setAuthLoading(false);
-
-      if (user) {
-        const u = {
-          uid: user.uid,
-          email: user.email,
-          displayName: user.displayName,
-          photoURL: user.photoURL
-        };
-        setCurrentUser(u);
-        localStorage.setItem('vocab_active_user', JSON.stringify(u));
-
-        setIsSyncing(true);
-        setCloudStatusMessage('هاوردەکردنی زانیارییەکان لە کلاودەوە...');
-        try {
-          const remoteWords = await getUserWords(user.uid);
-          const remoteBooks = await getUserBooks(user.uid);
-
-          if (remoteWords.length > 0) {
-            setWords(remoteWords);
-          } else if (words.length > 0) {
-            // First time login with local words: sync them to Firestore
-            for (const w of words) {
-              await saveWordToFirestore(user.uid, w);
-            }
-          }
-
-          if (remoteBooks && remoteBooks.length > 0) {
-            setBooks(remoteBooks);
-          } else if (books.length > 0) {
-            await saveUserBooksToFirestore(user.uid, books);
-          }
-
-          setCloudStatusMessage('هاوکاتکراوە لەگەڵ Firestore');
-        } catch (error) {
-          console.error('Failed to sync with Firestore on auth change:', error);
-          setCloudStatusMessage('پاشەکەوتکراوە لەسەر ئەم مۆبایلە');
-        } finally {
-          setIsSyncing(false);
-        }
-      }
-    });
-
-    return () => unsubscribe();
-  }, []);
 
   // Form input state
   const [nextId, setNextId] = useState<number>(() => {
@@ -224,6 +110,7 @@ export default function App() {
 
   // Book manager input
   const [newBookName, setNewBookName] = useState('');
+  const [showBooksList, setShowBooksList] = useState(false);
 
   // Audio pronunciation feedback
   const [speakingId, setSpeakingId] = useState<number | null>(null);
@@ -264,71 +151,8 @@ export default function App() {
     }
   };
 
-  // Google Login Handler
-  const handleGoogleLogin = async () => {
-    try {
-      setIsSyncing(true);
-      const user = await signInWithGoogle();
-      if (user) {
-        const u: AppUser = {
-          uid: user.uid,
-          email: user.email,
-          displayName: user.displayName,
-          photoURL: user.photoURL
-        };
-        setCurrentUser(u);
-        localStorage.setItem('vocab_active_user', JSON.stringify(u));
-        setCloudStatusMessage('بە سەرکەوتوویی بە گووگڵ چوویتە ژوورەوە!');
-      }
-    } catch (err: unknown) {
-      console.warn('Google Sign In fallback to direct session:', err);
-      const quick = await signInQuickAccount('surakurd7@gmail.com', 'سۆران (surakurd7)');
-      setCurrentUser(quick);
-      localStorage.setItem('vocab_active_user', JSON.stringify(quick));
-      setCloudStatusMessage('بە هەژماری surakurd7@gmail.com چالاکە');
-    } finally {
-      setIsSyncing(false);
-    }
-  };
-
-  // Google Sign Out Handler
-  const handleGoogleLogout = async () => {
-    if (window.confirm('دەتەوێت لە هەژمارەکەت دەربچیت؟')) {
-      try {
-        await logOut();
-      } catch (err) {
-        console.error('Logout error:', err);
-      }
-    }
-  };
-
-  // Force manual cloud sync
-  const handleManualSync = async () => {
-    if (!currentUser) {
-      alert('تکایە سەرەتا بە هەژماری Google بچۆ ژوورەوە بۆ ئەوەی وشەکان لەسەر کلاود پاشەکەوت بن.');
-      return;
-    }
-    setIsSyncing(true);
-    setCloudStatusMessage('هاوکاتکردنی دەستی لەگەڵ Firestore...');
-    try {
-      for (const w of words) {
-        await saveWordToFirestore(currentUser.uid, w);
-      }
-      await saveUserBooksToFirestore(currentUser.uid, books);
-      const remoteWords = await getUserWords(currentUser.uid);
-      setWords(remoteWords);
-      setCloudStatusMessage('هەموو وشەکان بە سەرکەوتوویی لەگەڵ کلاود هاوکات کران!');
-      setTimeout(() => setCloudStatusMessage('هاوکاتکراوە لەگەڵ Firestore'), 3000);
-    } catch (error) {
-      console.error('Manual sync failed:', error);
-      alert('هەڵەیەک لە کاتی هاوکاتکردن لەگەڵ کلاود ڕوویدا!');
-    } finally {
-      setIsSyncing(false);
-    }
-  };
-
-  // Add word (saves locally and to Firestore if authenticated)
-  const handleAddWord = async (e: React.FormEvent) => {
+  // Add word (saves directly to local storage)
+  const handleAddWord = (e: React.FormEvent) => {
     e.preventDefault();
     if (!inputWord.arabic.trim() || !inputWord.kurdish.trim()) return;
 
@@ -360,13 +184,6 @@ export default function App() {
       setWords([newItem, ...words]);
     }
 
-    // Sync to Firestore if user is logged in
-    if (currentUser) {
-      saveWordToFirestore(currentUser.uid, newItem).catch(err => {
-        console.error('Firestore saveWord failed:', err);
-      });
-    }
-
     setInputWord(prev => ({
       ...prev,
       arabic: '',
@@ -379,32 +196,22 @@ export default function App() {
     }
   };
 
-  // Delete single word with confirmation (Firestore + Local)
+  // Delete single word with confirmation
   const handleDeleteWord = (id: number) => {
     const wordObj = words.find(w => w.id === id);
     const wordText = wordObj?.arabic ? `"${wordObj.arabic}"` : 'هذه الكلمة';
     if (window.confirm(`هل أنت متأكد من حذف ${wordText}؟`)) {
       setWords(prevWords => prevWords.filter(w => w.id !== id));
-      if (currentUser) {
-        deleteWordFromFirestore(currentUser.uid, id).catch(err => {
-          console.error('Firestore deleteWord failed:', err);
-        });
-      }
     }
   };
 
-  // Bulk delete with confirmation (Firestore + Local)
+  // Bulk delete with confirmation
   const handleBulkDelete = () => {
     if (words.length === 0) {
       alert('الجدول فارغ بالفعل!');
       return;
     }
     if (window.confirm('هل أنت متأكد من حذف جميع الكلمات من الجدول؟ لا يمكن التراجع عن هذا الإجراء.')) {
-      if (currentUser) {
-        clearAllWordsFromFirestore(currentUser.uid, words).catch(err => {
-          console.error('Firestore clearAllWords failed:', err);
-        });
-      }
       setWords([]);
       setNextId(1);
     }
@@ -418,25 +225,13 @@ export default function App() {
       alert('هذا الكتاب مسجل مسبقاً!');
       return;
     }
-    const updatedBooks = [...books, trimmed];
-    setBooks(updatedBooks);
+    setBooks([...books, trimmed]);
     setNewBookName('');
-    if (currentUser) {
-      saveUserBooksToFirestore(currentUser.uid, updatedBooks).catch(err => {
-        console.error('Firestore saveUserBooks failed:', err);
-      });
-    }
   };
 
   const handleDeleteBook = (bookName: string) => {
     if (window.confirm(`هل أنت متأكد من حذف كتاب "${bookName}"؟`)) {
-      const updatedBooks = books.filter(b => b !== bookName);
-      setBooks(updatedBooks);
-      if (currentUser) {
-        saveUserBooksToFirestore(currentUser.uid, updatedBooks).catch(err => {
-          console.error('Firestore saveUserBooks failed:', err);
-        });
-      }
+      setBooks(books.filter(b => b !== bookName));
     }
   };
 
@@ -500,7 +295,7 @@ export default function App() {
     const backupObj = {
       appName: 'arabic_kurdish_vocabulary',
       exportedAt: new Date().toISOString(),
-      userEmail: currentUser?.email || 'local',
+      mode: 'offline-local',
       books,
       words
     };
@@ -523,7 +318,7 @@ export default function App() {
     if (!file) return;
 
     const reader = new FileReader();
-    reader.onload = async (event) => {
+    reader.onload = (event) => {
       try {
         const content = event.target?.result as string;
         const parsed = JSON.parse(content);
@@ -543,18 +338,6 @@ export default function App() {
           setWords(restoredWords);
           if (restoredBooks.length > 0) {
             setBooks(restoredBooks);
-          }
-
-          // If logged in, also sync to Firestore
-          if (currentUser) {
-            setIsSyncing(true);
-            for (const w of restoredWords) {
-              await saveWordToFirestore(currentUser.uid, w);
-            }
-            if (restoredBooks.length > 0) {
-              await saveUserBooksToFirestore(currentUser.uid, restoredBooks);
-            }
-            setIsSyncing(false);
           }
 
           alert(`داتاکان بە سەرکەوتوویی گەڕێنرانەوە! (${restoredWords.length} وشە)`);
@@ -594,418 +377,28 @@ export default function App() {
     document.body.removeChild(link);
   };
 
-  // Copy full firebase.ts code
-  const handleCopyFirebaseCode = () => {
-    navigator.clipboard.writeText(FULL_FIREBASE_TS_CODE);
-    setCopiedFirebaseCode(true);
-    setTimeout(() => setCopiedFirebaseCode(false), 3000);
-  };
-
-  // Copy only customFirebaseConfig snippet
-  const handleCopyConfigSnippet = () => {
-    navigator.clipboard.writeText(FIREBASE_CONFIG_SNIPPET);
-    setCopiedConfigSnippet(true);
-    setTimeout(() => setCopiedConfigSnippet(false), 3000);
-  };
-
-  // Shared Firebase Config & Acode Guide Modal
-  const renderConfigModal = () => (
-    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 text-right" dir="rtl">
-      <div className="bg-[#0f172a] border border-slate-800 rounded-2xl w-full max-w-xl max-h-[90vh] flex flex-col shadow-2xl text-white overflow-hidden">
-        {/* Modal Header */}
-        <div className="p-3.5 border-b border-slate-800 flex items-center justify-between bg-[#0b1120]">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-sky-500/20 border border-sky-500/30 flex items-center justify-center text-sky-400">
-              <Smartphone className="w-4 h-4" />
-            </div>
-            <div>
-              <h3 className="text-sm font-bold text-white">ڕێنمایی و کۆدی بەرنامەی Acode</h3>
-              <p className="text-[11px] text-slate-400">فایەربەیسی پڕۆژەکەت (kurdisharabic-342ef)</p>
-            </div>
-          </div>
-
-          <button
-            onClick={() => setShowConfigModal(false)}
-            className="p-1.5 text-slate-400 hover:text-white transition-colors cursor-pointer rounded-lg hover:bg-slate-800"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-
-        {/* Navigation Tabs */}
-        <div className="flex border-b border-slate-800 bg-[#070b14] px-3 pt-2 gap-2">
-          <button
-            type="button"
-            onClick={() => setActiveConfigTab('acode')}
-            className={`px-3 py-1.5 text-xs font-bold rounded-t-lg transition-all border-b-2 cursor-pointer ${
-              activeConfigTab === 'acode'
-                ? 'text-sky-300 border-sky-500 bg-[#0f172a]'
-                : 'text-slate-400 border-transparent hover:text-slate-200'
-            }`}
-          >
-            📱 هەنگاوەکانی Acode
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveConfigTab('code')}
-            className={`px-3 py-1.5 text-xs font-bold rounded-t-lg transition-all border-b-2 cursor-pointer ${
-              activeConfigTab === 'code'
-                ? 'text-emerald-300 border-emerald-500 bg-[#0f172a]'
-                : 'text-slate-400 border-transparent hover:text-slate-200'
-            }`}
-          >
-            📄 کۆدی تەواوی فایلی firebase.ts
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveConfigTab('status')}
-            className={`px-3 py-1.5 text-xs font-bold rounded-t-lg transition-all border-b-2 cursor-pointer ${
-              activeConfigTab === 'status'
-                ? 'text-purple-300 border-purple-500 bg-[#0f172a]'
-                : 'text-slate-400 border-transparent hover:text-slate-200'
-            }`}
-          >
-            ⚙️ زانیاری پرۆژە (Config)
-          </button>
-        </div>
-
-        {/* Tab Contents */}
-        <div className="p-4 overflow-y-auto flex-1 flex flex-col gap-3 text-xs leading-relaxed">
-          {activeConfigTab === 'acode' && (
-            <>
-              {/* Ready Status Card */}
-              <div className="bg-emerald-950/40 border border-emerald-500/40 p-3 rounded-xl flex items-start gap-2.5">
-                <CheckCircle2 className="w-5 h-5 text-emerald-400 flex-shrink-0 mt-0.5" />
-                <div className="flex flex-col gap-0.5">
-                  <span className="font-bold text-emerald-300 text-xs">
-                    زانیارییەکانی فایەربەیسەکەت بە تەواوی ئامادەکراوە!
-                  </span>
-                  <span className="text-slate-300 text-[11px]">
-                    پێویست ناکات بە دەست هیچ دێڕێک دەستکاری بکەیت. تەنیا کۆدە ئامادەکراوەکەی خوارەوە لەبەر بگرەوە و لە Acode بیخەرە جێگەی فایلی پێشوو.
-                  </span>
-                </div>
-              </div>
-
-              {/* 4 Steps */}
-              <div className="bg-[#070b14] border border-slate-800 rounded-xl p-3.5 space-y-3">
-                <div className="text-sky-400 font-bold text-xs pb-1 border-b border-slate-800/80">
-                  چوار هەنگاوی زۆر سادە بۆ بەرنامەی Acode لە مۆبایل:
-                </div>
-
-                <div className="flex items-start gap-2.5">
-                  <span className="w-5 h-5 rounded-full bg-sky-500/20 text-sky-300 font-bold flex items-center justify-center text-xs flex-shrink-0">
-                    ١
-                  </span>
-                  <div>
-                    <strong className="text-white">بەرنامەی Acode بکەرەوە:</strong>
-                    <p className="text-slate-300 text-[11px] mt-0.5">
-                      لە پێڕستی لای چەپدا بچۆ نێو بوخچەی <code className="text-sky-300 font-mono bg-slate-800 px-1 py-0.5 rounded">src</code> و کلیك لەسەر فایلی <code className="text-amber-300 font-mono bg-slate-800 px-1 py-0.5 rounded">firebase.ts</code> بکە بۆ کردنەوەی.
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex items-start gap-2.5">
-                  <span className="w-5 h-5 rounded-full bg-sky-500/20 text-sky-300 font-bold flex items-center justify-center text-xs flex-shrink-0">
-                    ٢
-                  </span>
-                  <div>
-                    <strong className="text-white">سڕینەوەی کۆدە کۆنەکە (Select All):</strong>
-                    <p className="text-slate-300 text-[11px] mt-0.5">
-                      پەنجەت لەسەر شاشەکە ڕابگرە لەناو فایلەکەدا، پاشان هەڵبژاردەی <span className="text-amber-300 font-bold">Select All</span> هەڵبژێرە و دوگمەی Delete لێبدە بۆ ئەوەی پەڕەکە بەتاڵ بێتەوە.
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex items-start gap-2.5">
-                  <span className="w-5 h-5 rounded-full bg-sky-500/20 text-sky-300 font-bold flex items-center justify-center text-xs flex-shrink-0">
-                    ٣
-                  </span>
-                  <div>
-                    <strong className="text-white">دانانی کۆدە نوێیەکە (Paste):</strong>
-                    <p className="text-slate-300 text-[11px] mt-0.5">
-                      دوگمەی گەورەی خوارەوە دابگرە بۆ کۆپیکردن، پاشان لەناو Acode پەنجەت دابگرە و <span className="text-emerald-400 font-bold">Paste</span> بکە.
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex items-start gap-2.5">
-                  <span className="w-5 h-5 rounded-full bg-sky-500/20 text-sky-300 font-bold flex items-center justify-center text-xs flex-shrink-0">
-                    ٤
-                  </span>
-                  <div>
-                    <strong className="text-white">خەزنکردن (Save):</strong>
-                    <p className="text-slate-300 text-[11px] mt-0.5">
-                      لە سەرەوەی بەرنامەی Acode نیشانەی فلۆپی دیسک 💾 (Save) دابگرە. پیرۆزە! هەموو کارەکان تەواون.
-                    </p>
-                  </div>
-                </div>
-              </div>
-
-              {/* Action Buttons */}
-              <div className="flex flex-col gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={handleCopyFirebaseCode}
-                  className="w-full bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold py-3 px-4 rounded-xl shadow-lg shadow-emerald-950/50 flex items-center justify-center gap-2 text-xs transition-all cursor-pointer active:scale-[0.98]"
-                >
-                  {copiedFirebaseCode ? (
-                    <>
-                      <Check className="w-4 h-4 text-emerald-200" />
-                      <span>کۆپیکرا! ئێستا لە Acode پەستی (Paste) بکە</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="w-4 h-4" />
-                      <span>📋 کۆپیکردنی تەواوی فایلی firebase.ts (بۆ Acode)</span>
-                    </>
-                  )}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleCopyConfigSnippet}
-                  className="w-full bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-white border border-slate-700 py-2 px-3 rounded-xl flex items-center justify-center gap-2 text-[11px] transition-all cursor-pointer"
-                >
-                  {copiedConfigSnippet ? (
-                    <>
-                      <Check className="w-3.5 h-3.5 text-emerald-400" />
-                      <span>پارچە کۆدەکە کۆپیکرا!</span>
-                    </>
-                  ) : (
-                    <>
-                      <Code2 className="w-3.5 h-3.5 text-sky-400" />
-                      <span>تەنیا کۆپیکردنی بەشی customFirebaseConfig</span>
-                    </>
-                  )}
-                </button>
-              </div>
-            </>
-          )}
-
-          {activeConfigTab === 'code' && (
-            <div className="flex flex-col gap-2">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] text-slate-400">دەتوانیت تەواوی ئەم کۆدە ڕاستەوخۆ ببینیت و لەبەری بگریتەوە:</span>
-                <button
-                  type="button"
-                  onClick={handleCopyFirebaseCode}
-                  className="text-xs bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-3 py-1 rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer"
-                >
-                  {copiedFirebaseCode ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                  <span>{copiedFirebaseCode ? 'کۆپیکرا' : 'کۆپیکردن'}</span>
-                </button>
-              </div>
-
-              <pre className="bg-[#070b14] border border-slate-800 p-3 rounded-xl font-mono text-[10px] text-emerald-300 overflow-x-auto max-h-[300px] leading-relaxed text-left" dir="ltr">
-                {FULL_FIREBASE_TS_CODE}
-              </pre>
-            </div>
-          )}
-
-          {activeConfigTab === 'status' && (
-            <div className="flex flex-col gap-3">
-              <div className="bg-[#070b14] border border-slate-800 rounded-xl p-3 flex flex-col gap-2 font-mono text-[11px]">
-                <div className="text-slate-400 font-bold">زانیارییەکانی پڕۆژەی فایەربەیسی ئێستا:</div>
-                <div className="flex justify-between border-b border-slate-800/80 pb-1">
-                  <span className="text-slate-400">Project ID:</span>
-                  <span className="text-emerald-400">{customFirebaseConfig.projectId}</span>
-                </div>
-                <div className="flex justify-between border-b border-slate-800/80 pb-1">
-                  <span className="text-slate-400">Database ID:</span>
-                  <span className="text-sky-400">{customFirebaseConfig.firestoreDatabaseId}</span>
-                </div>
-                <div className="flex justify-between border-b border-slate-800/80 pb-1">
-                  <span className="text-slate-400">Auth Domain:</span>
-                  <span className="text-slate-200">{customFirebaseConfig.authDomain}</span>
-                </div>
-                <div className="flex justify-between border-b border-slate-800/80 pb-1">
-                  <span className="text-slate-400">Storage Bucket:</span>
-                  <span className="text-slate-200">{customFirebaseConfig.storageBucket}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-400">App ID:</span>
-                  <span className="text-amber-400">{customFirebaseConfig.appId}</span>
-                </div>
-              </div>
-
-              <div className="bg-slate-900 border border-slate-800 p-3 rounded-xl text-[11px] text-slate-300 leading-relaxed">
-                <span className="text-sky-400 font-bold block mb-1">تێبینی گرنگ سەبارەت بە Google Sign-in:</span>
-                لە کۆنسۆڵی فایەربەیس لە بەشی <strong>Authentication &gt; Sign-in method</strong> دڵنیابە لەوەی <strong>Google</strong> چالاک کراوە.
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Modal Footer */}
-        <div className="p-3 border-t border-slate-800 bg-[#0b1120] flex items-center justify-between">
-          <span className="text-[11px] text-slate-400">kurdisharabic-342ef.firebaseapp.com</span>
-          <button
-            type="button"
-            onClick={() => setShowConfigModal(false)}
-            className="bg-slate-800 hover:bg-slate-700 text-white font-bold px-4 py-1.5 rounded-lg text-xs transition-colors cursor-pointer"
-          >
-            داخستن
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-
   return (
     <div className="min-h-screen bg-[#070b14] text-slate-100 font-sans selection:bg-emerald-500/30 selection:text-emerald-200 flex flex-col p-2.5 sm:p-4 max-w-4xl mx-auto gap-3">
-      {/* Configuration & Acode Modal */}
-      {showConfigModal && renderConfigModal()}
-
       {/* Top Header */}
-      <header className="w-full bg-[#0f172a] border border-slate-800 rounded-xl px-3 py-2.5 flex flex-wrap items-center justify-between shadow-lg shadow-black/40 gap-2">
-        <div className="flex items-center gap-2.5">
+      <header className="w-full bg-[#0f172a] border border-slate-800 rounded-xl px-3 py-2.5 flex items-center justify-between shadow-lg shadow-black/40 gap-2">
+        <div className="flex items-center gap-2.5 min-w-0">
           <div className="w-9 h-9 rounded-lg bg-gradient-to-br from-emerald-500 to-teal-600 border border-emerald-400/30 flex items-center justify-center text-white font-extrabold text-sm flex-shrink-0 shadow-[0_0_12px_rgba(16,185,129,0.35)]">
             ع|ك
           </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-sm font-extrabold text-white leading-tight">نظام المفردات العربية والكردية</h1>
-              {currentUser ? (
-                <span className="flex items-center gap-1 text-[10px] font-bold bg-emerald-950/80 text-emerald-300 border border-emerald-700/60 px-1.5 py-0.5 rounded-md">
-                  <Cloud className="w-3 h-3 text-emerald-400 animate-pulse" />
-                  کلاود چالاکە
-                </span>
-              ) : (
-                <span className="flex items-center gap-1 text-[10px] text-slate-400 bg-slate-800/80 border border-slate-700 px-1.5 py-0.5 rounded-md">
-                  تەنیا ئامێر
-                </span>
-              )}
-            </div>
-            <p className="text-[11px] text-slate-400">تخطيط مدمج ومتناسق للجوال مع مزامنة سحابية</p>
-          </div>
+          <h1 className="text-sm font-extrabold text-white leading-tight truncate">
+            نظام المفردات العربية والكردية
+          </h1>
         </div>
 
-        {/* Right Header: Google Auth & Controls */}
-        <div className="flex items-center gap-2 flex-wrap">
-          {authLoading ? (
-            <div className="flex items-center gap-1.5 text-xs text-slate-400 bg-slate-900 border border-slate-800 px-2.5 py-1 rounded-lg">
-              <RefreshCw className="w-3.5 h-3.5 animate-spin text-emerald-400" />
-              <span>پشکنینی هەژمار...</span>
-            </div>
-          ) : currentUser ? (
-            <div className="flex items-center gap-2 bg-[#0b1120] border border-emerald-500/30 rounded-lg px-2 py-1 shadow-sm">
-              {currentUser.photoURL ? (
-                <img
-                  src={currentUser.photoURL}
-                  alt={currentUser.displayName || 'User'}
-                  className="w-6 h-6 rounded-full border border-emerald-400/50"
-                />
-              ) : (
-                <div className="w-6 h-6 rounded-full bg-emerald-700 text-white text-[11px] font-bold flex items-center justify-center">
-                  {(currentUser.displayName || currentUser.email || 'U')[0].toUpperCase()}
-                </div>
-              )}
-              <div className="flex flex-col text-right">
-                <span className="text-[11px] font-bold text-white max-w-[120px] truncate leading-tight">
-                  {currentUser.displayName || currentUser.email?.split('@')[0]}
-                </span>
-                <span className="text-[9px] text-emerald-400 font-mono flex items-center gap-1 leading-none">
-                  {isSyncing ? (
-                    <>
-                      <RefreshCw className="w-2.5 h-2.5 animate-spin" />
-                      هاوکات دەکرێت...
-                    </>
-                  ) : (
-                    <>
-                      <ShieldCheck className="w-2.5 h-2.5 text-emerald-400" />
-                      پارێزراوە لە Firestore
-                    </>
-                  )}
-                </span>
-              </div>
-
-              <button
-                type="button"
-                onClick={handleManualSync}
-                disabled={isSyncing}
-                title="نوێکردنەوەی هاوکاتکردنی کلاود"
-                className="p-1 text-slate-400 hover:text-emerald-400 hover:bg-slate-800 rounded transition-colors cursor-pointer"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin text-emerald-400' : ''}`} />
-              </button>
-
-              <button
-                type="button"
-                onClick={handleGoogleLogout}
-                title="دەرچوون لە هەژماری گووگڵ"
-                className="p-1 text-slate-400 hover:text-rose-400 hover:bg-slate-800 rounded transition-colors cursor-pointer"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={handleGoogleLogin}
-              disabled={isSyncing}
-              className="flex items-center gap-1.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-xs font-bold px-3 py-1.5 rounded-lg shadow-md shadow-emerald-950/60 active:scale-95 transition-all cursor-pointer border border-emerald-400/30"
-              title="چوونەژوورەوە بە جیمەیل بۆ ئەوەی وشەکان بە گۆڕینی مۆبایل نەفەوتێن"
-            >
-              <LogIn className="w-3.5 h-3.5 text-white" />
-              <span>چوونەژوورەوە بە Google</span>
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={() => {
-              setActiveConfigTab('acode');
-              setShowConfigModal(true);
-            }}
-            className="flex items-center gap-1.5 py-1 px-2.5 rounded-lg bg-sky-950/60 border border-sky-800/60 text-sky-300 font-bold hover:bg-sky-900/60 transition-all cursor-pointer text-xs"
-            title="ڕێنمایی و کۆدی بەرنامەی Acode"
-          >
-            <Smartphone className="w-3.5 h-3.5 text-sky-400" />
-            <span className="hidden sm:inline">کۆدی Acode</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setActiveConfigTab('status');
-              setShowConfigModal(true);
-            }}
-            className="p-1.5 text-slate-400 hover:text-sky-400 bg-slate-900/80 hover:bg-slate-800 border border-slate-700/80 rounded-lg transition-colors cursor-pointer"
-            title="زانیاری و ڕێکخستنی Firebase Config"
-          >
-            <Settings className="w-4 h-4" />
-          </button>
-
-          <PWAInstallButton />
-
-          <button
-            onClick={() => setShowHtmlModal(true)}
-            className="p-1.5 text-slate-400 hover:text-emerald-400 bg-slate-900/80 hover:bg-slate-800 border border-slate-700/80 rounded-lg transition-colors cursor-pointer"
-            title="الحصول على كود ملف HTML المستقل"
-          >
-            <Code2 className="w-4 h-4" />
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => setShowHtmlModal(true)}
+          className="p-1.5 text-slate-400 hover:text-emerald-400 bg-slate-900/80 hover:bg-slate-800 border border-slate-700/80 rounded-lg transition-colors cursor-pointer flex-shrink-0"
+          title="الحصول على كود ملف HTML المستقل"
+        >
+          <Code2 className="w-4 h-4" />
+        </button>
       </header>
-
-      {/* Cloud Sync Status Notification Banner (if not logged in) */}
-      {!currentUser && (
-        <div className="bg-gradient-to-r from-amber-950/40 to-slate-900 border border-amber-800/50 rounded-xl p-2.5 flex items-center justify-between text-xs gap-2">
-          <div className="flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 text-amber-400 flex-shrink-0" />
-            <span className="text-amber-200">
-              ئاگاداری: ئێستا وشەکان تەنیا لەسەر ئەم ئامێرە پاشەکەوت دەبن. بە هەژماری Google بچۆ ژوورەوە تا بە گۆڕینی مۆبایل نەسڕێنەوە.
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={handleGoogleLogin}
-            className="text-[11px] font-bold bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 px-2.5 py-1 rounded-lg whitespace-nowrap transition-all cursor-pointer"
-          >
-            چوونەژوورەوە ئێستا
-          </button>
-        </div>
-      )}
 
       {/* Compact Input Card */}
       <div className="bg-[#0f172a] border border-slate-800 rounded-xl p-3 shadow-lg shadow-black/40 flex flex-col gap-2.5 no-print">
@@ -1115,7 +508,14 @@ export default function App() {
       <div className="bg-[#0f172a] border border-slate-800 rounded-xl p-2.5 flex flex-col gap-2 no-print shadow-lg shadow-black/40">
         <div className="flex items-center justify-between text-xs font-bold text-sky-400">
           <span>إدارة أسماء الكتب:</span>
-          <span className="text-[11px] text-slate-400 font-normal">{books.length} كتب</span>
+          <button
+            type="button"
+            onClick={() => setShowBooksList(prev => !prev)}
+            className="text-[11px] text-slate-400 hover:text-sky-300 font-normal cursor-pointer transition-colors"
+            title="عرض أو إخفاء قائمة الكتب"
+          >
+            {books.length} كتب
+          </button>
         </div>
 
         <div className="flex gap-2">
@@ -1136,28 +536,30 @@ export default function App() {
           </button>
         </div>
 
-        <div className="flex flex-wrap gap-1.5">
-          {books.map(b => {
-            const count = words.filter(w => w.book === b).length;
-            return (
-              <div
-                key={b}
-                className="flex items-center gap-1.5 bg-[#070b14] border border-slate-700/80 rounded-md px-2.5 py-0.5 text-xs text-slate-200 shadow-xs"
-              >
-                <span className="font-semibold text-slate-100">{b}</span>
-                <span className="text-sky-400 font-bold text-[11px]">({count})</span>
-                <button
-                  type="button"
-                  onClick={() => handleDeleteBook(b)}
-                  className="text-slate-400 hover:text-rose-400 p-0.5 transition-colors cursor-pointer"
-                  title="حذف الكتاب"
+        {showBooksList && (
+          <div className="flex flex-wrap gap-1.5 pt-0.5">
+            {books.map(b => {
+              const count = words.filter(w => w.book === b).length;
+              return (
+                <div
+                  key={b}
+                  className="flex items-center gap-1.5 bg-[#070b14] border border-slate-700/80 rounded-md px-2.5 py-0.5 text-xs text-slate-200 shadow-xs"
                 >
-                  <X className="w-3 h-3" />
-                </button>
-              </div>
-            );
-          })}
-        </div>
+                  <span className="font-semibold text-slate-100">{b}</span>
+                  <span className="text-sky-400 font-bold text-[11px]">({count})</span>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteBook(b)}
+                    className="text-slate-400 hover:text-rose-400 p-0.5 transition-colors cursor-pointer"
+                    title="حذف الكتاب"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Global Search and Tools */}
@@ -1209,53 +611,63 @@ export default function App() {
           </select>
         </div>
 
-        <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-800 flex-wrap">
-          <div className="flex gap-1.5 flex-wrap">
-            <button
-              onClick={handleExportCSV}
-              className="flex items-center gap-1.5 py-1 px-2.5 rounded-lg bg-emerald-950/40 border border-emerald-800/60 text-xs font-bold text-emerald-300 hover:bg-emerald-900/50 hover:text-emerald-200 transition-all cursor-pointer"
-            >
-              <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400" />
-              <span>تصدير Excel</span>
-            </button>
-            <button
-              onClick={handleBackupData}
-              className="flex items-center gap-1.5 py-1 px-2.5 rounded-lg bg-purple-950/40 border border-purple-800/60 text-xs font-bold text-purple-300 hover:bg-purple-900/50 hover:text-purple-200 transition-all cursor-pointer"
-              title="پاشەکەوتکردنی هەموو وشەکان بە شێوازی فایل لەسەر ئامێرەکەت"
-            >
-              <Download className="w-3.5 h-3.5 text-purple-400" />
-              <span>پاشەکەوت (Backup)</span>
-            </button>
-            <button
-              onClick={() => fileInputRef.current?.click()}
-              className="flex items-center gap-1.5 py-1 px-2.5 rounded-lg bg-amber-950/40 border border-amber-800/60 text-xs font-bold text-amber-300 hover:bg-amber-900/50 hover:text-amber-200 transition-all cursor-pointer"
-              title="گەڕاندنەوەی وشەکان لە فایلی پاشەکەوتەوە"
-            >
-              <Upload className="w-3.5 h-3.5 text-amber-400" />
-              <span>گەڕاندنەوە (Restore)</span>
-            </button>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".json"
-              onChange={handleRestoreFile}
-              className="hidden"
-            />
-            <button
-              onClick={() => window.print()}
-              className="flex items-center gap-1.5 py-1 px-2.5 rounded-lg bg-sky-950/40 border border-sky-800/60 text-xs font-bold text-sky-300 hover:bg-sky-900/50 hover:text-sky-200 transition-all cursor-pointer"
-            >
-              <Printer className="w-3.5 h-3.5 text-sky-400" />
-              <span>طباعة / PDF</span>
-            </button>
-          </div>
+        {/* Single Compact Icon-Only Action Row */}
+        <div className="grid grid-cols-5 gap-1.5 pt-1.5 border-t border-slate-800">
+          <button
+            type="button"
+            onClick={handleExportCSV}
+            title="تصدير Excel"
+            aria-label="تصدير Excel"
+            className="flex items-center justify-center h-9 rounded-lg bg-emerald-950/40 border border-emerald-800/60 text-emerald-400 hover:bg-emerald-900/50 hover:text-emerald-200 active:scale-95 transition-all cursor-pointer"
+          >
+            <FileSpreadsheet className="w-4 h-4" />
+          </button>
 
           <button
-            onClick={handleBulkDelete}
-            className="flex items-center gap-1.5 py-1 px-2.5 rounded-lg bg-rose-950/40 border border-rose-800/60 text-xs font-bold text-rose-300 hover:bg-rose-900/50 hover:text-white transition-all cursor-pointer"
+            type="button"
+            onClick={handleBackupData}
+            title="پاشەکەوت (Backup)"
+            aria-label="پاشەکەوت (Backup)"
+            className="flex items-center justify-center h-9 rounded-lg bg-purple-950/40 border border-purple-800/60 text-purple-400 hover:bg-purple-900/50 hover:text-purple-200 active:scale-95 transition-all cursor-pointer"
           >
-            <Trash2 className="w-3.5 h-3.5" />
-            <span>حذف كافة الكلمات</span>
+            <Download className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            title="گەڕاندنەوە (Restore)"
+            aria-label="گەڕاندنەوە (Restore)"
+            className="flex items-center justify-center h-9 rounded-lg bg-amber-950/40 border border-amber-800/60 text-amber-400 hover:bg-amber-900/50 hover:text-amber-200 active:scale-95 transition-all cursor-pointer"
+          >
+            <Upload className="w-4 h-4" />
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".json"
+            onChange={handleRestoreFile}
+            className="hidden"
+          />
+
+          <button
+            type="button"
+            onClick={() => window.print()}
+            title="طباعة / PDF"
+            aria-label="طباعة / PDF"
+            className="flex items-center justify-center h-9 rounded-lg bg-sky-950/40 border border-sky-800/60 text-sky-400 hover:bg-sky-900/50 hover:text-sky-200 active:scale-95 transition-all cursor-pointer"
+          >
+            <Printer className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={handleBulkDelete}
+            title="حذف كافة الكلمات"
+            aria-label="حذف كافة الكلمات"
+            className="flex items-center justify-center h-9 rounded-lg bg-rose-950/40 border border-rose-800/60 text-rose-400 hover:bg-rose-900/50 hover:text-white active:scale-95 transition-all cursor-pointer"
+          >
+            <Trash2 className="w-4 h-4" />
           </button>
         </div>
       </div>
@@ -1343,19 +755,12 @@ export default function App() {
 
         <div className="flex items-center justify-between p-2.5 text-[11px] text-slate-400 border-t border-slate-800 bg-[#0b1120] flex-wrap gap-2">
           <span>المعروضة: <strong className="text-emerald-400 font-bold">{filteredWords.length}</strong> من إجمالي <strong className="text-sky-400 font-bold">{words.length}</strong></span>
-          <span className="text-slate-400 flex items-center gap-1.5">
-            {currentUser ? (
-              <span className="text-emerald-400 font-bold flex items-center gap-1">
-                <Cloud className="w-3.5 h-3.5 text-emerald-400" />
-                {cloudStatusMessage || 'پاشەکەوتکراوە لەسەر کلاودی Firestore'}
-              </span>
-            ) : null}
+          <span className="text-emerald-400 font-bold flex items-center gap-1.5">
+            <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+            <span>پاشەکەوتکراوە لەسەر ئامێرەکەت (ئۆفلاین)</span>
           </span>
         </div>
       </div>
-
-      {/* Firebase Config Guide Modal */}
-      {showConfigModal && renderConfigModal()}
 
       {/* Standalone HTML Code Modal */}
       {showHtmlModal && (
